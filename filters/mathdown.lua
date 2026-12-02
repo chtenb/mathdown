@@ -193,7 +193,7 @@ end
 -- (a flat list is a single tier).
 local RELS = {
   { '⟺', '⟹', '⟸', '⇔', '⇒', '⇐' },
-  { ':=', '=', '≤', '⊆' },
+  { ':=', '=', '≤', '⊆', '⊑', '≼' },
 }
 
 local function sort_tier(t)
