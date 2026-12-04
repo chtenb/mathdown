@@ -47,6 +47,14 @@ local SYM = {
   ['…']='\\dots ', ['∎']='',
   ['√']='\\sqrt', ['°']='^{\\circ}', ['◇']='\\Diamond ',
 }
+-- Greek capitals drawn like Latin letters (Α, Β, Η, …) have no TeX command
+-- of their own. Set them upright, like \Gamma or \Delta, so that Η is not
+-- the italic variable H.
+for greek, latin in pairs({ ['Α']='A', ['Β']='B', ['Ε']='E', ['Ζ']='Z',
+    ['Η']='H', ['Ι']='I', ['Κ']='K', ['Μ']='M', ['Ν']='N', ['Ο']='O',
+    ['Ρ']='P', ['Τ']='T', ['Χ']='X' }) do
+  SYM[greek] = '\\mathrm{' .. latin .. '}'
+end
 -- Script capitals (𝒜…𝒵) as \mathcal, which needs no extra font package
 do
   local script = { [0x1D49C]='A', [0x212C]='B', [0x1D49E]='C', [0x1D49F]='D',
