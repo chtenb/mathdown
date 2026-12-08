@@ -164,7 +164,11 @@ tex = function(s, text_words)
       if c[i + 1] == '=' then emit('\\coloneqq ', false); i = i + 2
       elseif c[i - 1] == ' ' and c[i + 1] == ' ' then emit('\\colon ', false); i = i + 1
       else emit('{:}', false); i = i + 1 end
-    elseif ch == '|' then emit('\\mid ', false); i = i + 1
+    elseif ch == '|' then
+      -- "{ t ∈ T | s ≤ t }": a spaced bar is "such that"; |x| is a delimiter
+      if c[i - 1] == ' ' and c[i + 1] == ' ' then emit('\\mid ', false)
+      else emit('|', true) end
+      i = i + 1
     elseif ch == '*' then
       emit(prev_atom and '^{*}' or '\\ast ', true); i = i + 1
     elseif ch == '.' and c[i + 1] == '.' and c[i + 2] == '.' then
@@ -191,17 +195,26 @@ end
 ---------------------------------------------------------------------------
 
 -- The relations a display is aligned on, in tiers of decreasing precedence.
--- A block aligns on the first tier that occurs in any of its lines, and each
--- line at its leftmost relation from that tier (outside brackets). So in
+-- Each line aligns on the highest tier that occurs in it, at the leftmost
+-- relation from that tier (outside brackets). So in
 --   (x, y) ⊆ (x', y')  ⟺  (x + x', y + y') = (x', y')
 --                      ⟺  x ⊆ x'  and  y ⊆ y'
--- the ⟺ wins over ⊆ and =. Anything not listed (<, ∈, ≠, …) is never used.
+-- the ⟺ wins over ⊆ and =, and in  -∞ < t < +∞ := x  the := wins over <.
+-- Anything not listed (∈, ∉, ∣, …) is never used for alignment.
 -- Override per document in the front matter, one list per tier:
 --   mathdown-align: [["⟺", "⟹"], [":=", "=", "⊆", "⊑"]]
 -- (a flat list is a single tier).
 local RELS = {
+  -- logical connectives
   { '⟺', '⟹', '⟸', '⇔', '⇒', '⇐' },
-  { ':=', '=', '≤', '⊆', '⊑', '≼' },
+  -- definitions
+  { ':=', '≔', '≜', '≝' },
+  -- equations, equivalences and orders
+  { '=', '≠', '≡', '≢', '≈', '≉', '≅', '≃', '≐', '∼',
+    '<', '>', '≤', '≥', '⩽', '⩾', '≦', '≧', '≮', '≯', '≰', '≱',
+    '⊂', '⊃', '⊆', '⊇', '⊊', '⊋', '⊄', '⊅', '⊈', '⊉',
+    '⊏', '⊐', '⊑', '⊒', '⋤', '⋥',
+    '≺', '≻', '≼', '≽', '⪯', '⪰', '⊀', '⊁', '⋠', '⋡' },
 }
 
 local function sort_tier(t)
@@ -264,9 +277,23 @@ local function split_rel(s, rels)
 end
 
 -- "body    (justification)" → body, justification
+-- Split at the highest tier present: lhs, rel, rhs.
+local function split_tiered(s)
+  for _, t in ipairs(RELS) do
+    local l, r, rest = split_rel(s, t)
+    if l then return l, r, rest end
+  end
+end
+
+-- "body    (justification)" or "body    if condition" → body, and that
+-- trailing column as TeX (nil if there is none).
 local function split_just(line)
   local body, just = line:match('^(.-%S)%s%s+(%b())%s*$')
-  if body then return body, just end
+  if body then return body, tex(just, true) end
+  local b2, cond = line:match('^(.-%S)%s%s+if%s+(.-)%s*$')
+  if b2 then return b2, '\\text{if } ' .. tex(cond) end
+  local b3 = line:match('^(.-%S)%s%s+otherwise%s*$')
+  if b3 then return b3, '\\text{otherwise}' end
   return line, nil
 end
 
@@ -297,7 +324,7 @@ local function split_cols(s)
 end
 
 local function cases_block(lines)
-  local lhs, rel, first = split_rel(trim(lines[1]))
+  local lhs, rel, first = split_tiered(trim(lines[1]))
   if not lhs then return nil end
   local rows = {}
   local function row(s)
@@ -316,25 +343,27 @@ local function cases_block(lines)
 end
 
 local function group_to_tex(lines)
-  for _, l in ipairs(lines) do
-    if l:match('%S%s%s+if%s') then
-      local t = cases_block(lines)
-      if t then return t end
+  -- A cases block is one definition with several values:
+  --   x ⊓ y := x    if x ≤ y
+  --            y    if y ≤ x
+  -- Only the first line has a left-hand side. When every line has its own
+  -- ("a = b  if c" on each line), the conditions are a column instead.
+  local has_if, later_lhs = false, false
+  for k, l in ipairs(lines) do
+    local body, cond = split_just(l)
+    if cond and (l:match('%S%s%s+if%s') or l:match('%S%s%s+otherwise%s*$')) then
+      has_if = true
     end
+    if k > 1 then
+      local lhs = split_rel(trim(body))
+      if lhs and lhs ~= '' then later_lhs = true end
+    end
+  end
+  if has_if and not later_lhs then
+    local t = cases_block(lines)
+    if t then return t end
   end
 
-  -- The block aligns on the highest-precedence tier present in any line.
-  local tier = nil
-  for _, t in ipairs(RELS) do
-    for _, line in ipairs(lines) do
-      for _, col in ipairs(split_cols(trim((split_just(line))))) do
-        if split_rel(col, t) then tier = t; break end
-      end
-      if tier then break end
-    end
-    if tier then break end
-  end
-  tier = tier or {}
 
   -- Each row: column pairs "lhs & rel rhs", then an optional justification.
   local parsed, maxcols, any_just, all_rel = {}, 0, false, true
@@ -343,7 +372,7 @@ local function group_to_tex(lines)
     local cols = split_cols(trim(body))
     local cells = {}
     for _, col in ipairs(cols) do
-      local l, r, rest = split_rel(col, tier)
+      local l, r, rest = split_tiered(col)
       if l then
         cells[#cells + 1] = tex(l) .. ' &' .. rel_tex(r) .. ' ' .. tex(rest)
       else
@@ -379,7 +408,7 @@ local function group_to_tex(lines)
     while #cells < maxcols do cells[#cells + 1] = ' & ' end
     local row = table.concat(cells, ' &\\qquad ')
     if any_just then
-      row = row .. ' &\\qquad & ' .. (p.just and tex(p.just, true) or '')
+      row = row .. ' &\\qquad & ' .. (p.just or '')
     end
     rows[#rows + 1] = row
   end
